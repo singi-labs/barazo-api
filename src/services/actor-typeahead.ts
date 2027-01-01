@@ -22,6 +22,8 @@ export const ACTOR_TYPEAHEAD_CACHE_TTL = 60 // seconds
 const CACHE_PREFIX = 'barazo:actor-typeahead:'
 const BLOCKED_LABELS = new Set(['!no-unauthenticated', '!hide', '!takedown'])
 const INVALID_HANDLE = 'handle.invalid'
+// Bridgy Fed mirrors (*.ap.brid.gy, *.web.brid.gy) duplicate real accounts and cannot use OAuth
+const BRIDGY_SUFFIX = '.brid.gy'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -204,6 +206,7 @@ export function createActorTypeaheadService(deps: ActorTypeaheadDeps): ActorType
         if (!result.success) continue
         const actor = result.data
         if (actor.handle === INVALID_HANDLE) continue
+        if (actor.handle.toLowerCase().endsWith(BRIDGY_SUFFIX)) continue
         if (actor.labels?.some((l) => BLOCKED_LABELS.has(l.val))) continue
         const item: ActorSuggestion = { did: actor.did, handle: actor.handle }
         const displayName = actor.displayName ? cleanDisplayName(actor.displayName) : ''
