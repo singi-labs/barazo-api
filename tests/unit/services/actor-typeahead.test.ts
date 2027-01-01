@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createActorTypeaheadService,
+  TERN_MAX_BYTES,
   TERN_TIMEOUT_MS,
   TERN_USER_AGENT,
 } from '../../../src/services/actor-typeahead.js'
@@ -175,5 +176,64 @@ describe('actor typeahead service', () => {
     cache.set.mockRejectedValue(new Error('valkey down'))
     fetchFn.mockResolvedValue(jsonResponse({ actors: [{ did: 'did:plc:a', handle: 'a.test' }] }))
     expect(await svc().search('abc', 8)).toHaveLength(1)
+  })
+
+  it('skips individual malformed actors instead of failing the whole response', async () => {
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          { did: 'did:plc:a', handle: 'a.test', displayName: null },
+          { did: 'did:plc:b', handle: 'b.test', displayName: 'B' },
+          'garbage',
+        ],
+      })
+    )
+    expect(await svc().search('x', 8)).toEqual([
+      { did: 'did:plc:b', handle: 'b.test', displayName: 'B' },
+    ])
+  })
+
+  it('skips actors with invalid DIDs or over-long handles and drops !takedown', async () => {
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          { did: 'not-a-did', handle: 'a.test' },
+          { did: 'did:plc:<script>', handle: 'b.test' },
+          { did: 'did:plc:c', handle: 'h'.repeat(254) },
+          { did: 'did:plc:d', handle: 'd.test', labels: [{ val: '!takedown' }] },
+          { did: 'did:web:example.com', handle: 'ok.test' },
+        ],
+      })
+    )
+    expect(await svc().search('x', 8)).toEqual([{ did: 'did:web:example.com', handle: 'ok.test' }])
+  })
+
+  it('rejects oversized responses by content-length header', async () => {
+    fetchFn.mockResolvedValue(
+      new Response(JSON.stringify({ actors: [] }), {
+        status: 200,
+        headers: { 'content-length': String(TERN_MAX_BYTES + 1) },
+      })
+    )
+    expect(await svc().search('big1', 8)).toEqual([])
+    expect(cache.set).not.toHaveBeenCalled()
+  })
+
+  it('aborts reading a body that exceeds the cap without a content-length', async () => {
+    const chunk = new Uint8Array(64 * 1024).fill(32)
+    let sent = 0
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1
+        if (sent > 100) {
+          controller.close()
+          return
+        }
+        controller.enqueue(chunk)
+      },
+    })
+    fetchFn.mockResolvedValue(new Response(body, { status: 200 }))
+    expect(await svc().search('big2', 8)).toEqual([])
+    expect(sent).toBeLessThan(10)
   })
 })

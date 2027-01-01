@@ -34,16 +34,18 @@ export type ActorTypeaheadQuery = z.infer<typeof actorTypeaheadQuerySchema>
 // Upstream (tern) response schema
 // ---------------------------------------------------------------------------
 
-export const ternResponseSchema = z.object({
-  actors: z.array(
-    z.object({
-      did: z.string().min(1),
-      handle: z.string().min(1),
-      displayName: z.string().optional(),
-      avatar: z.string().optional(),
-      labels: z.array(z.object({ val: z.string() }).loose()).optional(),
-    })
-  ),
+export const DID_PATTERN = /^did:[a-z]+:[A-Za-z0-9._:%-]+$/
+export const MAX_HANDLE_LENGTH = 253
+
+/** Envelope only: individual actors are validated one by one. */
+export const ternEnvelopeSchema = z.object({ actors: z.array(z.unknown()) })
+
+export const ternActorSchema = z.object({
+  did: z.string().regex(DID_PATTERN),
+  handle: z.string().min(1).max(MAX_HANDLE_LENGTH),
+  displayName: z.string().optional(),
+  avatar: z.string().optional(),
+  labels: z.array(z.object({ val: z.string() }).loose()).optional(),
 })
 
 export type ActorSuggestion = {
