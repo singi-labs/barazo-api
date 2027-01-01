@@ -124,6 +124,25 @@ describe('actor typeahead service', () => {
     ])
   })
 
+  it('drops Bridgy Fed accounts but keeps handles that merely contain brid', async () => {
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          { did: 'did:plc:1', handle: 'alice.ap.brid.gy' },
+          { did: 'did:plc:2', handle: 'site.example.web.brid.gy' },
+          { did: 'did:plc:3', handle: 'Bob.AP.BRID.GY' },
+          { did: 'did:plc:4', handle: 'bridget.test' },
+          { did: 'did:plc:5', handle: 'brid.gy.example.com' },
+        ],
+      })
+    )
+    const result = await svc().search('x', 8)
+    expect(result).toEqual([
+      { did: 'did:plc:4', handle: 'bridget.test' },
+      { did: 'did:plc:5', handle: 'brid.gy.example.com' },
+    ])
+  })
+
   it('caps results at the requested limit', async () => {
     fetchFn.mockResolvedValue(
       jsonResponse({
