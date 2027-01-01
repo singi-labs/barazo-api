@@ -38,6 +38,7 @@ import { moderationRoutes } from './routes/moderation.js'
 import { modAnnotationRoutes } from './routes/mod-annotations.js'
 import { moderationQueueRoutes } from './routes/moderation-queue.js'
 import { searchRoutes } from './routes/search.js'
+import { actorRoutes } from './routes/actors.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { profileRoutes } from './routes/profiles.js'
 import { blockMuteRoutes } from './routes/block-mute.js'
@@ -497,6 +498,7 @@ export async function buildApp(env: Env) {
   await app.register(modAnnotationRoutes())
   await app.register(moderationQueueRoutes())
   await app.register(searchRoutes())
+  await app.register(actorRoutes())
   await app.register(notificationRoutes())
   await app.register(profileRoutes())
   await app.register(blockMuteRoutes())
