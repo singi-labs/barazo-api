@@ -72,8 +72,6 @@ export function actorRoutes(): FastifyPluginCallback {
           throw badRequest('Invalid typeahead parameters')
         }
         const { q, limit } = parsed.data
-        if (q.length === 0) return { actors: [] }
-
         try {
           return { actors: await typeahead.search(q, limit) }
         } catch (err) {

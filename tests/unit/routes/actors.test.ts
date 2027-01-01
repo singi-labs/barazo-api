@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import Fastify from 'fastify'
 import type { FastifyInstance } from 'fastify'
 import rateLimit from '@fastify/rate-limit'
@@ -22,14 +22,16 @@ async function buildTestApp(max = 100): Promise<FastifyInstance> {
 
 describe('GET /api/actors/typeahead', () => {
   let app: FastifyInstance
+  const extraApps: FastifyInstance[] = []
 
   beforeEach(async () => {
     vi.clearAllMocks()
     mockSearch.mockResolvedValue([])
     app = await buildTestApp()
   })
-  afterAll(async () => {
+  afterEach(async () => {
     await app.close()
+    await Promise.all(extraApps.splice(0).map((a) => a.close()))
   })
 
   it('returns actors for a query with default limit 8', async () => {
@@ -45,7 +47,12 @@ describe('GET /api/actors/typeahead', () => {
     expect(mockSearch).toHaveBeenCalledWith('ali', 3)
   })
 
-  it('returns empty actors for empty, missing or whitespace q without searching', async () => {
+  it('passes the raw q to the service, which normalizes once', async () => {
+    await app.inject({ method: 'GET', url: '/api/actors/typeahead?q=%40%40bob' })
+    expect(mockSearch).toHaveBeenCalledWith('@@bob', 8)
+  })
+
+  it('returns empty actors for empty, missing or whitespace q', async () => {
     for (const url of [
       '/api/actors/typeahead?q=',
       '/api/actors/typeahead',
@@ -56,7 +63,6 @@ describe('GET /api/actors/typeahead', () => {
       expect(res.statusCode).toBe(200)
       expect(res.json()).toEqual({ actors: [] })
     }
-    expect(mockSearch).not.toHaveBeenCalled()
   })
 
   it('returns 400 for q longer than 64 characters', async () => {
@@ -83,12 +89,12 @@ describe('GET /api/actors/typeahead', () => {
 
   it('is rate limited per route', async () => {
     const limited = await buildTestApp(2)
+    extraApps.push(limited)
     const codes: number[] = []
     for (let i = 0; i < 3; i++) {
       const res = await limited.inject({ method: 'GET', url: '/api/actors/typeahead?q=a' })
       codes.push(res.statusCode)
     }
     expect(codes).toEqual([200, 200, 429])
-    await limited.close()
   })
 })

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   createActorTypeaheadService,
+  ACTOR_TYPEAHEAD_CACHE_TIMEOUT_MS as CACHE_TIMEOUT_MS,
   TERN_MAX_BYTES,
   TERN_TIMEOUT_MS,
   TERN_USER_AGENT,
@@ -235,5 +236,98 @@ describe('actor typeahead service', () => {
     fetchFn.mockResolvedValue(new Response(body, { status: 200 }))
     expect(await svc().search('big2', 8)).toEqual([])
     expect(sent).toBeLessThan(10)
+  })
+
+  it('validates handle syntax case-insensitively and skips bad handles', async () => {
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          { did: 'did:plc:1', handle: 'nodots' },
+          { did: 'did:plc:2', handle: 'bad_char.test' },
+          { did: 'did:plc:3', handle: '-lead.test' },
+          { did: 'did:plc:4', handle: 'Alice.Example.COM' },
+          { did: 'did:plc:5', handle: 'a.1' },
+        ],
+      })
+    )
+    expect(await svc().search('x', 8)).toEqual([{ did: 'did:plc:4', handle: 'Alice.Example.COM' }])
+  })
+
+  it('sanitizes displayName: strips control and bidi chars, caps, drops empty', async () => {
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          { did: 'did:plc:1', handle: 'a.test', displayName: 'Al\u202Eice\u0000\u200F' },
+          { did: 'did:plc:2', handle: 'b.test', displayName: '\u202E \u0007 ' },
+          { did: 'did:plc:3', handle: 'c.test', displayName: 'x'.repeat(700) },
+        ],
+      })
+    )
+    const result = await svc().search('x', 8)
+    expect(result[0]).toEqual({ did: 'did:plc:1', handle: 'a.test', displayName: 'Alice' })
+    expect(result[1]).toEqual({ did: 'did:plc:2', handle: 'b.test' })
+    expect(result[2]?.displayName).toHaveLength(640)
+  })
+
+  it('only passes avatars hosted on cdn.bsky.app over https', async () => {
+    const mk = (n: number, avatar: string) => ({
+      did: `did:plc:${String(n)}`,
+      handle: `h${String(n)}.test`,
+      avatar,
+    })
+    fetchFn.mockResolvedValue(
+      jsonResponse({
+        actors: [
+          mk(1, 'https://cdn.bsky.app/img/a.jpg'),
+          mk(2, 'https://evil.example/a.jpg'),
+          mk(3, 'https://cdn.bsky.app.evil.example/a.jpg'),
+          mk(4, 'http://cdn.bsky.app/a.jpg'),
+        ],
+      })
+    )
+    const result = await svc().search('x', 8)
+    expect(result.map((a) => a.avatar)).toEqual([
+      'https://cdn.bsky.app/img/a.jpg',
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('strips only a single leading @ after trimming', async () => {
+    fetchFn.mockResolvedValue(jsonResponse({ actors: [] }))
+    await svc().search(' @@bob ', 8)
+    const [url] = fetchFn.mock.calls[0] as [string]
+    expect(new URL(url).searchParams.get('q')).toBe('@bob')
+  })
+
+  it('treats a stalled cache read as a miss', async () => {
+    cache.get.mockImplementation(() => new Promise(() => undefined))
+    fetchFn.mockResolvedValue(jsonResponse({ actors: [{ did: 'did:plc:a', handle: 'a.test' }] }))
+    const started = Date.now()
+    expect(await svc().search('abc', 8)).toHaveLength(1)
+    expect(Date.now() - started).toBeLessThan(CACHE_TIMEOUT_MS + 300)
+    expect(logger.debug).toHaveBeenCalled()
+  })
+
+  it('does not wait for a stalled cache write', async () => {
+    cache.set.mockImplementation(() => new Promise(() => undefined))
+    fetchFn.mockResolvedValue(jsonResponse({ actors: [{ did: 'did:plc:a', handle: 'a.test' }] }))
+    const started = Date.now()
+    expect(await svc().search('abc', 8)).toHaveLength(1)
+    expect(Date.now() - started).toBeLessThan(CACHE_TIMEOUT_MS)
+  })
+
+  it('returns [] when the response body stalls past the timeout', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"actors":['))
+      },
+    })
+    fetchFn.mockResolvedValue(new Response(body, { status: 200 }))
+    const started = Date.now()
+    expect(await svc().search('stall', 8)).toEqual([])
+    expect(Date.now() - started).toBeLessThan(TERN_TIMEOUT_MS + 500)
+    expect(cache.set).not.toHaveBeenCalled()
   })
 })
